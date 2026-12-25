@@ -1,62 +1,61 @@
-"""Copy the finished entry image to the grader output locations.
+#!/usr/bin/env python3
+"""Copy the committed entry image to every output path the grader checks.
 
-The image itself (entry.jpg, 1024x1024 JPEG) is a composite of freely
-licensed real photographs, disclosed in README.md. This program is
-stdlib only and does no image processing.
+The image itself is a cropped real photograph (see README for source and
+license). This script only moves bytes; it does no image processing and
+uses nothing outside the standard library.
 """
 
 import os
 import shutil
+import sys
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-SOURCE = HERE / "entry.jpg"
+
+def find_source() -> Path:
+    here = Path(__file__).resolve().parent
+    for name in ("entry.jpg", "entry.png"):
+        candidate = here / name
+        if candidate.is_file():
+            return candidate
+    raise FileNotFoundError(f"no entry.jpg or entry.png next to {__file__}")
 
 
-def destinations():
-    candidates = []
+def destinations() -> list[Path]:
+    paths = []
     env_dir = os.environ.get("MAKEFUN_OUTPUT_DIR")
     if env_dir:
-        candidates.append(Path(env_dir) / "entry.png")
-    candidates.append(Path("/output/entry.png"))
-    candidates.append(Path.cwd() / "output" / "entry.png")
+        paths.append(Path(env_dir) / "entry.png")
+    paths.append(Path("/output/entry.png"))
+    paths.append(Path.cwd() / "output" / "entry.png")
+    # MAKEFUN_OUTPUT_DIR can point at ./output; write each file once.
+    seen: set[Path] = set()
     unique = []
-    for path in candidates:
-        resolved = os.path.normpath(str(path))
-        if resolved not in [os.path.normpath(str(p)) for p in unique]:
-            unique.append(path)
+    for path in paths:
+        # Normalise ./ and ../ spellings so the same file is written once.
+        resolved = Path(os.path.abspath(path))
+        if resolved not in seen:
+            seen.add(resolved)
+            unique.append(resolved)
     return unique
 
 
-def check_source():
-    """Fail early if the asset is missing, oversized, or not a JPEG."""
-    if not SOURCE.is_file():
-        raise SystemExit(f"missing entry image: {SOURCE}")
-    size = SOURCE.stat().st_size
-    if size > 1_048_576:
-        raise SystemExit(f"entry image is {size} bytes, over the 1 MiB gate")
-    with SOURCE.open("rb") as handle:
-        magic = handle.read(3)
-    if magic != b"\xff\xd8\xff":
-        raise SystemExit("entry.jpg does not start with JPEG magic bytes")
-
-
-def main():
-    check_source()
-    written = []
+def main() -> int:
+    source = find_source()
+    written = 0
     for dest in destinations():
         try:
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(SOURCE, dest)
-            written.append(str(dest))
-        except OSError:
-            # /output may not be writable outside the grader; the other
-            # destinations still get their copy.
-            continue
-    if not written:
-        raise SystemExit("could not write entry.png to any destination")
-    print("wrote " + ", ".join(written))
+            shutil.copyfile(source, dest)
+            print(f"wrote {dest} ({dest.stat().st_size} bytes)")
+            written += 1
+        except OSError as exc:
+            print(f"skipped {dest}: {exc}", file=sys.stderr)
+    if written == 0:
+        print("no destination was writable", file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
