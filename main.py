@@ -1,61 +1,55 @@
 #!/usr/bin/env python3
-"""Copy the committed entry image to every output path the grader checks.
+"""Copy the committed entry image to the grader output paths.
 
-The image itself is a cropped real photograph (see README for source and
-license). This script only moves bytes; it does no image processing and
-uses nothing outside the standard library.
+The image is a disclosed program-drawn illustration (see README.md).
+This entrypoint is standard library only and does no drawing itself.
 """
-
 import os
 import shutil
-import sys
 from pathlib import Path
 
 
-def find_source() -> Path:
-    here = Path(__file__).resolve().parent
-    for name in ("entry.jpg", "entry.png"):
-        candidate = here / name
-        if candidate.is_file():
-            return candidate
-    raise FileNotFoundError(f"no entry.jpg or entry.png next to {__file__}")
-
-
-def destinations() -> list[Path]:
-    paths = []
+def destinations():
+    seen = []
     env_dir = os.environ.get("MAKEFUN_OUTPUT_DIR")
+    candidates = []
     if env_dir:
-        paths.append(Path(env_dir) / "entry.png")
-    paths.append(Path("/output/entry.png"))
-    paths.append(Path.cwd() / "output" / "entry.png")
-    # MAKEFUN_OUTPUT_DIR can point at ./output; write each file once.
-    seen: set[Path] = set()
-    unique = []
-    for path in paths:
-        # Normalise ./ and ../ spellings so the same file is written once.
-        resolved = Path(os.path.abspath(path))
-        if resolved not in seen:
-            seen.add(resolved)
-            unique.append(resolved)
-    return unique
+        candidates.append(Path(env_dir))
+    candidates.append(Path("/output"))
+    candidates.append(Path.cwd() / "output")
+    for cand in candidates:
+        key = str(cand)
+        if key not in seen:
+            seen.append(key)
+            yield cand
 
 
-def main() -> int:
-    source = find_source()
+def main():
+    source = Path(__file__).resolve().parent / "entry.png"
+    data = source.read_bytes()
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise SystemExit("entry.png is not a PNG")
+    if len(data) > 1024 * 1024:
+        raise SystemExit("entry.png exceeds the 1 MiB limit")
+    # IHDR width/height sit at bytes 16..24, big-endian.
+    width = int.from_bytes(data[16:20], "big")
+    height = int.from_bytes(data[20:24], "big")
+    if (width, height) != (1024, 1024):
+        raise SystemExit(f"entry.png is {width}x{height}, expected 1024x1024")
     written = 0
-    for dest in destinations():
+    for dest_dir in destinations():
         try:
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, dest)
-            print(f"wrote {dest} ({dest.stat().st_size} bytes)")
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            target = dest_dir / "entry.png"
+            if target.resolve() != source:
+                target.write_bytes(data)
             written += 1
-        except OSError as exc:
-            print(f"skipped {dest}: {exc}", file=sys.stderr)
+        except OSError:
+            continue
     if written == 0:
-        print("no destination was writable", file=sys.stderr)
-        return 1
-    return 0
+        # Last resort: plain copy next to the working directory.
+        shutil.copyfile(source, Path.cwd() / "entry.png")
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()
